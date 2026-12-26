@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modelo 2 · AaaS</title>
+<style>
+  :root{--bg:#f6f4ee;--card:#fff;--tx:#1d1d1b;--mut:#6b6b66;--ok:#1a8f5a;--bad:#c9402f;--ac:#7a3fd1}
+  @media (prefers-color-scheme:dark){:root{--bg:#161614;--card:#222220;--tx:#f1efe8;--mut:#a3a39b}}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--tx);padding:20px;max-width:1000px;margin-inline:auto}
+  .card{background:var(--card);border:1px solid #8884;border-radius:12px;padding:16px;margin-bottom:16px}
+  h1{margin:0 0 4px} h2{margin-top:0;font-size:1.05rem}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px} @media(max-width:700px){.grid{grid-template-columns:1fr}}
+  button{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:15px;cursor:pointer}
+  .t{padding:8px;border-bottom:1px solid #8883;font-size:14px;display:flex;justify-content:space-between;gap:8px}
+  .ok{color:var(--ok)} .bad{color:var(--bad)} .mut{color:var(--mut)}
+  .big{font-size:2rem;font-weight:700}
+  details{background:#7a3fd122;border-radius:10px;padding:12px;margin-bottom:16px} summary{cursor:pointer;font-weight:600}
+  code{background:#8883;padding:1px 5px;border-radius:4px}
+  .bar{height:14px;background:#8883;border-radius:8px;overflow:hidden} .bar i{display:block;height:100%;background:var(--ok);width:0;transition:width .4s}
+</style>
+</head>
+<body>
+<h1>🤖 Modelo 2 · AaaS (Agent as a Service)</h1>
+<p class="mut">Você não vende o software. Você vende o <b>resultado</b> que o agente entrega — e cobra por resultado.</p>
+
+<details open>
+  <summary>📘 Como esse sistema funciona (leia primeiro)</summary>
+  <p><b>Diferença para SaaS:</b> SaaS = o cliente paga uma mensalidade para <i>usar</i> a ferramenta. AaaS = o cliente paga para o agente <i>fazer o trabalho</i> (ex.: atender clientes no WhatsApp) e você cobra por ticket resolvido.</p>
+  <ol>
+    <li><b>Fila:</b> chegam tarefas (aqui, mensagens de clientes de uma loja).</li>
+    <li><b>Agente:</b> classifica cada uma. Se sabe resolver → resolve sozinho. Se não → <b>escala para humano</b> (e não cobra).</li>
+    <li><b>Medição (metering):</b> cada resolução é contada. Essa contagem é a base da fatura.</li>
+    <li><b>Fatura:</b> resolvidos × preço por resolução + mensalidade mínima.</li>
+    <li><b>Como montar de verdade:</b> WhatsApp (Evolution API) → n8n recebe a mensagem → LLM classifica/responde → n8n grava o resultado numa tabela (<code>tarefas</code>: id, cliente, status, resolvido_por) → um painel soma por cliente e por mês → cobrança pelo Mercado Pago/Stripe.</li>
+  </ol>
+</details>
+
+<div class="grid">
+  <div class="card"><h2>📥 Fila de tarefas do cliente</h2><div id="fila"></div><br><button onclick="rodar()">▶ Rodar agente</button></div>
+  <div class="card"><h2>🧾 Fatura do mês (cliente: Loja Exemplo)</h2>
+    Preço por resolução: R$ <input id="preco" type="number" step="0.5" value="2.5" style="width:70px" oninput="fatura()"><br>
+    Mensalidade mínima: R$ <input id="minimo" type="number" value="99" style="width:70px" oninput="fatura()">
+    <p>Resolvidas pelo agente: <b id="nRes">0</b> · Escaladas: <b id="nEsc">0</b></p>
+    <div class="bar"><i id="barra"></i></div><p class="mut">Taxa de automação</p>
+    <div class="big" id="total">R$ 0,00</div>
+  </div>
+</div>
+
+<script>
+// Base de conhecimento do agente: palavra-chave → resposta.
+// Num produto real, esse bloco é substituído por uma chamada a um LLM (OpenAI/Claude).
+const conhecimento = [
+  { chaves:['horário','abre','fecha'], resp:'Funcionamos de seg a sáb, 8h às 18h.' },
+  { chaves:['preço','valor','quanto'], resp:'Nossos preços estão no catálogo: link.com/catalogo' },
+  { chaves:['pedido','entrega','rastrear'], resp:'Seu pedido está em rota. Prazo: 2 dias úteis.' },
+  { chaves:['endereço','onde fica'], resp:'Rua Exemplo, 123 — Centro.' }
+];
+const mensagens = ['Qual o horário de vocês?','Quanto custa o produto X?','Quero rastrear meu pedido','Produto chegou quebrado, quero processar vocês!','Onde fica a loja?','Preciso negociar um contrato grande'];
+let tarefas = mensagens.map((m,i)=>({id:i+1, msg:m, status:'pendente', resp:''}));
+
+// Função central do agente: tenta resolver, senão escala.
+function agente(tarefa){
+  const txt = tarefa.msg.toLowerCase();
+  const achou = conhecimento.find(k => k.chaves.some(c => txt.includes(c)));
+  if (achou){ tarefa.status='resolvido'; tarefa.resp=achou.resp; }
+  else      { tarefa.status='escalado';  tarefa.resp='Encaminhado para atendente humano'; }
+}
+function rodar(){ tarefas.forEach(t => t.status==='pendente' && agente(t)); desenhar(); }
+
+function desenhar(){
+  document.getElementById('fila').innerHTML = tarefas.map(t => {
+    const cor = t.status==='resolvido'?'ok':t.status==='escalado'?'bad':'mut';
+    return `<div class="t"><span>💬 ${t.msg}${t.resp?`<br><small class="mut">↳ ${t.resp}</small>`:''}</span><b class="${cor}">${t.status}</b></div>`;
+  }).join('');
+  fatura();
+}
+// Metering + fatura: conta resoluções e calcula o valor
+function fatura(){
+  const res = tarefas.filter(t=>t.status==='resolvido').length;
+  const esc = tarefas.filter(t=>t.status==='escalado').length;
+  const preco = +document.getElementById('preco').value, min = +document.getElementById('minimo').value;
+  const total = Math.max(min, res*preco);
+  nRes.textContent = res; nEsc.textContent = esc;
+  barra.style.width = (res+esc ? res/(res+esc)*100 : 0) + '%';
+  document.getElementById('total').textContent = total.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+}
+desenhar();
+</script>
+</body>
+</html>

@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modelo 3 · Agente de IA</title>
+<style>
+  :root{--bg:#f6f4ee;--card:#fff;--tx:#1d1d1b;--mut:#6b6b66;--ac:#0e8a7d}
+  @media (prefers-color-scheme:dark){:root{--bg:#161614;--card:#222220;--tx:#f1efe8;--mut:#a3a39b}}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--tx);padding:20px;max-width:1000px;margin-inline:auto}
+  .card{background:var(--card);border:1px solid #8884;border-radius:12px;padding:16px;margin-bottom:16px}
+  h1{margin:0 0 4px} h2{margin-top:0;font-size:1.05rem}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px} @media(max-width:700px){.grid{grid-template-columns:1fr}}
+  #chat,#trace{height:300px;overflow:auto;font-size:14px}
+  .m{padding:8px 12px;border-radius:12px;margin:6px 0;max-width:85%} .u{background:var(--ac);color:#fff;margin-left:auto} .a{background:#8883}
+  .step{font-family:monospace;font-size:12px;padding:4px 0;border-bottom:1px dashed #8885}
+  input{width:100%;padding:10px;border-radius:8px;border:1px solid #8886;background:transparent;color:inherit}
+  button{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:10px 16px;cursor:pointer}
+  .mut{color:var(--mut)} code,pre{background:#8883;border-radius:6px} code{padding:1px 5px} pre{padding:10px;overflow:auto;font-size:12px}
+  details{background:#0e8a7d22;border-radius:10px;padding:12px;margin-bottom:16px} summary{cursor:pointer;font-weight:600}
+  .chip{display:inline-block;border:1px solid #8886;border-radius:20px;padding:3px 10px;margin:2px;font-size:12px;cursor:pointer}
+</style>
+</head>
+<body>
+<h1>🧠 Modelo 3 · Agente de IA (dados + processos)</h1>
+<p class="mut">Um agente não só conversa: ele <b>consulta dados</b> e <b>executa processos</b> usando ferramentas.</p>
+
+<details open>
+  <summary>📘 Como esse sistema funciona (leia primeiro)</summary>
+  <p>Todo agente tem o mesmo ciclo: <b>entender → escolher ferramenta → executar → responder</b>. Veja o painel "Raciocínio" ao lado para enxergar cada passo.</p>
+  <ol>
+    <li><b>Dados:</b> aqui são arrays em memória (estoque e agenda). Na vida real: banco de dados, planilha, ERP.</li>
+    <li><b>Ferramentas (tools):</b> funções JavaScript que o agente pode chamar: <code>consultarEstoque</code>, <code>consultarPreco</code>, <code>agendar</code>.</li>
+    <li><b>Cérebro:</b> a função <code>decidir()</code> escolhe a ferramenta com regras simples. <b>Esse é o ponto que um LLM substitui</b> — o LLM lê a frase e devolve qual ferramenta chamar e com quais parâmetros (function calling).</li>
+    <li><b>Como montar de verdade:</b> no n8n use o nó <i>AI Agent</i> + ferramentas (Google Sheets/HTTP/Calendar) + memória. Abaixo você pode colar a URL de um webhook do n8n e este mesmo chat passa a falar com ele.</li>
+  </ol>
+</details>
+
+<div class="grid">
+  <div class="card"><h2>💬 Conversa</h2><div id="chat"></div>
+    <p><span class="chip" onclick="ask('Tem camiseta em estoque?')">Tem camiseta?</span><span class="chip" onclick="ask('Qual o preço do tênis?')">Preço do tênis</span><span class="chip" onclick="ask('Quero agendar para sexta')">Agendar sexta</span><span class="chip" onclick="ask('Conta uma piada')">Fora do escopo</span></p>
+    <div style="display:flex;gap:8px"><input id="in" placeholder="Digite sua mensagem..." onkeydown="if(event.key==='Enter')ask()"><button onclick="ask()">Enviar</button></div>
+  </div>
+  <div class="card"><h2>🔍 Raciocínio do agente</h2><div id="trace"></div></div>
+</div>
+
+<div class="card"><h2>🔌 Trocar o cérebro por IA real (opcional)</h2>
+  <input id="webhook" placeholder="Cole aqui a URL do webhook do n8n (deixe vazio para usar o modo simulado)">
+  <p class="mut">Com URL preenchida, enviamos <code>{ "mensagem": "..." }</code> via POST e esperamos <code>{ "resposta": "..." }</code>.</p>
+  <pre>// o que acontece por baixo:
+const r = await fetch(URL, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({mensagem})});
+const { resposta } = await r.json();</pre>
+</div>
+
+<script>
+// ---------- DADOS (num produto real: banco de dados) ----------
+const estoque = { camiseta: 12, tênis: 0, boné: 5 };
+const precos  = { camiseta: 59.9, tênis: 249.9, boné: 39.9 };
+const agenda  = [];
+
+// ---------- FERRAMENTAS (o que o agente "sabe fazer") ----------
+const ferramentas = {
+  consultarEstoque: ({produto}) => estoque[produto] > 0 ? `Temos ${estoque[produto]} unidades de ${produto}.` : `${produto} está sem estoque.`,
+  consultarPreco:   ({produto}) => `${produto} custa R$ ${precos[produto].toFixed(2).replace('.',',')}.`,
+  agendar:          ({dia})     => { agenda.push(dia); return `Agendado para ${dia}. Total de agendamentos: ${agenda.length}.`; }
+};
+
+// ---------- CÉREBRO (um LLM faria isto) ----------
+function decidir(msg){
+  const t = msg.toLowerCase();
+  const produto = Object.keys(estoque).find(p => t.includes(p));
+  if (t.includes('agendar')){ const dia = (t.match(/segunda|terça|quarta|quinta|sexta|sábado/)||['data a combinar'])[0]; return {tool:'agendar', args:{dia}}; }
+  if (produto && (t.includes('preço')||t.includes('custa')||t.includes('valor'))) return {tool:'consultarPreco', args:{produto}};
+  if (produto && (t.includes('estoque')||t.includes('tem '))) return {tool:'consultarEstoque', args:{produto}};
+  return {tool:null};
+}
+
+// ---------- CICLO DO AGENTE ----------
+async function ask(texto){
+  const campo = document.getElementById('in'); texto = texto || campo.value.trim(); if(!texto) return; campo.value='';
+  add('u', texto); log('1. ENTRADA → "'+texto+'"');
+  const url = document.getElementById('webhook').value.trim();
+  if (url){ // modo IA real via n8n
+    log('2. Enviando para webhook...');
+    try{ const r = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mensagem:texto})});
+      const d = await r.json(); log('3. Resposta recebida'); return add('a', d.resposta || JSON.stringify(d)); }
+    catch(e){ log('ERRO: '+e.message); return add('a','Falha ao falar com o webhook (veja CORS).'); }
+  }
+  const d = decidir(texto);                        // 2. entender
+  if (!d.tool){ log('2. Nenhuma ferramenta serve → resposta padrão'); return add('a','Só sei ajudar com estoque, preços e agendamentos 🙂'); }
+  log('2. DECISÃO → ferramenta: '+d.tool+' · args: '+JSON.stringify(d.args));
+  const res = ferramentas[d.tool](d.args);         // 3. executar
+  log('3. RESULTADO → '+res); log('4. RESPOSTA enviada ao usuário');
+  add('a', res);                                   // 4. responder
+}
+function add(c,t){ chat.innerHTML += `<div class="m ${c}">${t}</div>`; chat.scrollTop = 1e6; }
+function log(t){ trace.innerHTML += `<div class="step">${t}</div>`; trace.scrollTop = 1e6; }
+add('a','Olá! Pergunte sobre estoque, preço ou agende um horário.');
+</script>
+</body>
+</html>

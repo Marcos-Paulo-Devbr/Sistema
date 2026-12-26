@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modelo 4 · SaaS Vertical</title>
+<style>
+  :root{--bg:#f6f4ee;--card:#fff;--tx:#1d1d1b;--mut:#6b6b66;--ok:#1a8f5a;--bad:#c9402f;--ac:#d9731a}
+  @media (prefers-color-scheme:dark){:root{--bg:#161614;--card:#222220;--tx:#f1efe8;--mut:#a3a39b}}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--tx);padding:20px;max-width:1000px;margin-inline:auto}
+  .card{background:var(--card);border:1px solid #8884;border-radius:12px;padding:16px;margin-bottom:16px}
+  h1{margin:0 0 4px} h2{margin-top:0;font-size:1.05rem}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px} @media(max-width:700px){.grid{grid-template-columns:1fr}}
+  input,select{padding:9px;border-radius:8px;border:1px solid #8886;background:transparent;color:inherit;margin:3px 0;width:100%}
+  button{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:9px 14px;cursor:pointer}
+  .os{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #8883;font-size:14px}
+  .mut{color:var(--mut)} .bad{color:var(--bad)} .ok{color:var(--ok)}
+  .tag{font-size:12px;border-radius:12px;padding:2px 9px;background:#8883}
+  code,pre{background:#8883;border-radius:6px} code{padding:1px 5px} pre{padding:10px;overflow:auto;font-size:12px}
+  details{background:#d9731a22;border-radius:10px;padding:12px;margin-bottom:16px} summary{cursor:pointer;font-weight:600}
+</style>
+</head>
+<body>
+<h1>🔧 Modelo 4 · SaaS Vertical (oficina mecânica)</h1>
+<p class="mut">Um sistema feito para <b>um nicho só</b>, usado por <b>vários clientes</b> ao mesmo tempo, cada um vendo só os seus dados.</p>
+
+<details open>
+  <summary>📘 Como esse sistema funciona (leia primeiro)</summary>
+  <p><b>"Vertical"</b> = focado num nicho (oficinas, clínicas, academias). Quanto mais específico o fluxo (aqui: ordem de serviço com placa e status), mais difícil de copiar e mais o cliente aceita pagar mensalidade.</p>
+  <ol>
+    <li><b>Multi-tenant:</b> um único sistema, várias empresas ("tenants"). Toda informação guarda o <code>tenantId</code> e toda consulta filtra por ele. Escolha a oficina no seletor para simular o login.</li>
+    <li><b>Planos:</b> o plano Básico permite 3 ordens de serviço; o Pro é ilimitado. A função <code>podeCriar()</code> aplica o limite — é assim que se cobra por plano.</li>
+    <li><b>Módulo do nicho:</b> ordem de serviço com status (Aberta → Em andamento → Pronta) e painel de faturamento.</li>
+    <li><b>Como montar de verdade:</b> banco com tabelas <code>tenants</code>, <code>usuarios</code>, <code>ordens</code> (com <code>tenant_id</code>) → login com JWT que carrega o tenant → toda rota da API faz <code>WHERE tenant_id = ?</code> → cobrança recorrente pelo plano. Aqui usamos <code>localStorage</code> no lugar do banco.</li>
+  </ol>
+<pre>-- tabela ordens (modelo SQL)
+CREATE TABLE ordens (id INTEGER PRIMARY KEY, tenant_id TEXT NOT NULL,
+  placa TEXT, servico TEXT, valor REAL, status TEXT);
+-- consulta SEMPRE filtrada:
+SELECT * FROM ordens WHERE tenant_id = 'oficina-joao';</pre>
+</details>
+
+<div class="card"><h2>🔐 "Login" — escolha a oficina</h2>
+  <select id="tenant" onchange="carregar()">
+    <option value="oficina-joao">Oficina do João (plano Básico)</option>
+    <option value="auto-center-lapa">Auto Center Lapa (plano Pro)</option>
+  </select>
+</div>
+
+<div class="grid">
+  <div class="card"><h2>➕ Nova ordem de serviço</h2>
+    <input id="placa" placeholder="Placa (ex.: ABC1D23)">
+    <input id="servico" placeholder="Serviço (ex.: troca de óleo)">
+    <input id="valor" type="number" placeholder="Valor R$">
+    <button onclick="criar()">Criar OS</button>
+    <p id="aviso" class="bad"></p>
+  </div>
+  <div class="card"><h2>📊 Painel</h2><div id="painel"></div></div>
+</div>
+<div class="card"><h2>📋 Ordens de serviço</h2><div id="lista"></div></div>
+
+<script>
+// ---------- "Tabela" de tenants e planos (no real: tabela no banco) ----------
+const tenants = {
+  'oficina-joao':     { nome:'Oficina do João',  plano:'Básico', limite:3 },
+  'auto-center-lapa': { nome:'Auto Center Lapa', plano:'Pro',    limite:Infinity }
+};
+const fluxo = ['Aberta','Em andamento','Pronta'];
+let tid, ordens;
+
+// ---------- Persistência isolada por tenant ----------
+const chave = () => 'ordens_' + tid;            // cada tenant tem sua "gaveta" separada
+function carregar(){
+  tid = document.getElementById('tenant').value;
+  try { ordens = JSON.parse(localStorage.getItem(chave())) || []; } catch(e){ ordens = []; }
+  desenhar();
+}
+const salvar = () => { try{ localStorage.setItem(chave(), JSON.stringify(ordens)); }catch(e){} };
+
+// ---------- Regra de plano ----------
+const podeCriar = () => ordens.length < tenants[tid].limite;
+
+function criar(){
+  const aviso = document.getElementById('aviso'); aviso.textContent='';
+  if (!podeCriar()){ aviso.textContent = '🔒 Limite do plano '+tenants[tid].plano+' atingido. Faça upgrade para o Pro!'; return; }
+  const placa = document.getElementById('placa').value.trim().toUpperCase();
+  const servico = document.getElementById('servico').value.trim();
+  const valor = +document.getElementById('valor').value;
+  if (!placa || !servico){ aviso.textContent='Preencha placa e serviço.'; return; }
+  ordens.push({ id:Date.now(), tenant_id:tid, placa, servico, valor, status:'Aberta' });
+  salvar(); ['placa','servico','valor'].forEach(i=>document.getElementById(i).value=''); desenhar();
+}
+function avancar(id){
+  const o = ordens.find(x=>x.id===id); const i = fluxo.indexOf(o.status);
+  if (i < fluxo.length-1) o.status = fluxo[i+1];
+  salvar(); desenhar();
+}
+function desenhar(){
+  const t = tenants[tid], R = v => v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+  const prontas = ordens.filter(o=>o.status==='Pronta');
+  document.getElementById('painel').innerHTML = `
+    <b>${t.nome}</b> <span class="tag">${t.plano}</span>
+    <p>OS usadas: <b>${ordens.length}</b> / ${t.limite===Infinity?'∞':t.limite}</p>
+    <p>Faturado (prontas): <b class="ok">${R(prontas.reduce((s,o)=>s+o.valor,0))}</b></p>`;
+  document.getElementById('lista').innerHTML = ordens.map(o => `
+    <div class="os"><span><b>${o.placa}</b> — ${o.servico} <span class="mut">(${R(o.valor)})</span></span>
+    <span><span class="tag">${o.status}</span> ${o.status!=='Pronta'?`<button onclick="avancar(${o.id})">Avançar ▶</button>`:'✅'}</span></div>`).join('')
+    || '<p class="mut">Nenhuma OS ainda. Crie a primeira acima.</p>';
+}
+carregar();
+</script>
+</body>
+</html>

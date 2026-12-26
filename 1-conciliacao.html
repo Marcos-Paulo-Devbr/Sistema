@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modelo 1 · Conciliação</title>
+<style>
+  :root{--bg:#f6f4ee;--card:#fff;--tx:#1d1d1b;--mut:#6b6b66;--ok:#1a8f5a;--bad:#c9402f;--warn:#d98a00;--ac:#2b59c3}
+  @media (prefers-color-scheme:dark){:root{--bg:#161614;--card:#222220;--tx:#f1efe8;--mut:#a3a39b}}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--tx);padding:20px;max-width:1000px;margin-inline:auto}
+  .card{background:var(--card);border:1px solid #8884;border-radius:12px;padding:16px;margin-bottom:16px}
+  h1{margin:0 0 4px} h2{margin-top:0;font-size:1.05rem}
+  textarea{width:100%;height:150px;font-family:monospace;font-size:13px;background:transparent;color:inherit;border:1px solid #8886;border-radius:8px;padding:8px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px} @media(max-width:700px){.grid{grid-template-columns:1fr}}
+  button{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:15px;cursor:pointer}
+  table{width:100%;border-collapse:collapse;font-size:14px} td,th{padding:6px;border-bottom:1px solid #8883;text-align:left}
+  .ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)} .mut{color:var(--mut)}
+  details{background:#2b59c322;border-radius:10px;padding:12px;margin-bottom:16px} summary{cursor:pointer;font-weight:600}
+  code{background:#8883;padding:1px 5px;border-radius:4px}
+</style>
+</head>
+<body>
+<h1>🏦 Modelo 1 · Conciliação</h1>
+<p class="mut">Compara o <b>extrato do banco</b> com os <b>lançamentos do seu sistema</b> e aponta o que não bate.</p>
+
+<details open>
+  <summary>📘 Como esse sistema funciona (leia primeiro)</summary>
+  <p><b>Problema real:</b> toda empresa tem duas listas de dinheiro (banco × sistema/planilha) e alguém perde horas conferindo uma por uma. Quem automatiza isso vende economia de tempo e evita erro financeiro.</p>
+  <ol>
+    <li><b>Entrada:</b> duas listas no formato <code>data;descrição;valor</code> (num produto real viria de CSV/OFX do banco ou de uma API como Pluggy/Open Finance).</li>
+    <li><b>Regra de match:</b> o valor é igual E a data está dentro da tolerância de dias (banco compensa em dias diferentes).</li>
+    <li><b>Saída:</b> 3 grupos → ✅ conciliados, ⚠️ só no banco (esqueceram de lançar), ❌ só no sistema (não caiu no banco).</li>
+    <li><b>Como montar de verdade:</b> backend recebe o arquivo → função de match (igual a <code>conciliar()</code> abaixo) → salva o resultado no banco de dados → tela com botão "aprovar" nos casos duvidosos. Depois você melhora com similaridade de texto e IA para casos difíceis.</li>
+  </ol>
+</details>
+
+<div class="grid">
+  <div class="card"><h2>Extrato do banco</h2><textarea id="extrato">2025-03-01;PIX Maria Silva;150.00
+2025-03-02;Tarifa bancária;-29.90
+2025-03-03;Pagamento fornecedor;-800.00
+2025-03-05;PIX João Souza;320.50
+2025-03-07;Depósito dinheiro;500.00</textarea></div>
+  <div class="card"><h2>Lançamentos do sistema</h2><textarea id="sistema">2025-03-01;Venda Maria;150.00
+2025-03-02;Tarifa;-29.90
+2025-03-04;Fornecedor ABC;-800.00
+2025-03-06;Venda cartão;210.00
+2025-03-07;Venda balcão;500.00</textarea></div>
+</div>
+
+<div class="card">
+  Tolerância de dias: <input id="tol" type="number" value="2" min="0" style="width:60px">
+  <button onclick="conciliar()">Conciliar agora</button>
+</div>
+<div id="resultado"></div>
+
+<script>
+// 1) Converte o texto em lista de objetos {data, desc, valor}
+function parse(txt){
+  return txt.trim().split('\n').map(linha => {
+    const [data, desc, valor] = linha.split(';');
+    return { data, desc: desc.trim(), valor: parseFloat(valor) };
+  });
+}
+// 2) Diferença em dias entre duas datas
+const dias = (a,b) => Math.abs(new Date(a) - new Date(b)) / 864e5;
+const R$ = v => v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+
+// 3) O coração do sistema: o algoritmo de conciliação
+function conciliar(){
+  const banco = parse(document.getElementById('extrato').value);
+  const sis   = parse(document.getElementById('sistema').value);
+  const tol   = +document.getElementById('tol').value;
+  const usados = new Set();            // guarda quais lançamentos já foram casados
+  const pares = [], soBanco = [];
+
+  for (const b of banco){
+    // procura no sistema um item ainda não usado, com mesmo valor e data próxima
+    const i = sis.findIndex((s,idx) => !usados.has(idx) && Math.abs(s.valor - b.valor) < 0.005 && dias(s.data,b.data) <= tol);
+    if (i >= 0){ usados.add(i); pares.push([b, sis[i]]); }
+    else soBanco.push(b);
+  }
+  const soSistema = sis.filter((_,idx) => !usados.has(idx));
+  render(pares, soBanco, soSistema);
+}
+
+// 4) Mostra o resultado na tela
+function render(pares, soBanco, soSistema){
+  const linhas = (arr, cls) => arr.map(x => `<tr><td>${x.data}</td><td>${x.desc}</td><td class="${cls}">${R$(x.valor)}</td></tr>`).join('') || '<tr><td class="mut">Nada aqui 🎉</td></tr>';
+  const dif = soBanco.reduce((t,x)=>t+x.valor,0) - soSistema.reduce((t,x)=>t+x.valor,0);
+  document.getElementById('resultado').innerHTML = `
+    <div class="card"><h2 class="ok">✅ Conciliados (${pares.length})</h2><table>${pares.map(([b,s])=>`<tr><td>${b.data}</td><td>${b.desc} ↔ ${s.desc}</td><td>${R$(b.valor)}</td></tr>`).join('')}</table></div>
+    <div class="card"><h2 class="warn">⚠️ Só no banco (${soBanco.length}) — falta lançar no sistema</h2><table>${linhas(soBanco,'warn')}</table></div>
+    <div class="card"><h2 class="bad">❌ Só no sistema (${soSistema.length}) — não apareceu no banco</h2><table>${linhas(soSistema,'bad')}</table></div>
+    <div class="card"><b>Diferença total a investigar:</b> ${R$(dif)}</div>`;
+}
+conciliar();
+</script>
+</body>
+</html>
